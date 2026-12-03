@@ -81,3 +81,5 @@ td.low { color: var(--good); font-weight: 600; }
 abbr { text-decoration: none; }
 .nowrap { white-space: nowrap; }
 @media (max-width: 480px) { th, td { padding: 5px 4px; } .chip.good { margin-left: 0; display: inline-block; } }
+.caveat { background: var(--surface-2); border-left: 4px solid var(--muted); border-radius: 8px; padding: 8px 12px; font-size: .9rem; max-width: 75ch; margin: 10px 0 0; }
+.caveat.strong { background: var(--bad-bg); border-left-color: var(--bad); }

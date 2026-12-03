@@ -14,6 +14,7 @@ const view = document.getElementById("view");
 document.getElementById("rates-chip").textContent = "OEB prices from Nov 1, 2026";
 
 const PLANS = ["tou", "ulo", "tiered"];
+const MIN_ANNUAL_DAYS = 28;
 const PRESETS = [
   { label: "Dishwasher", kwh: 1.5 },
   { label: "Washer + dryer", kwh: 3 },
@@ -29,6 +30,7 @@ const cents = (dollars, kwh) => (kwh > 0 ? `${num1.format((dollars / kwh) * 100)
 let data = null; // { rows, format, first, last, days, trimmed }
 let base = null; // priceAll(data.rows)
 let shift = 0;
+let cash = money; // formatter for plan totals
 
 // ---------- upload screen ----------
 
@@ -65,7 +67,7 @@ function help() {
       h("li", {}, "Look for “Green Button”, “Download My Data” or “Usage history → Export”."),
       h("li", {}, "Pick hourly (or 15-minute) data for the past 12 months. Either CSV or XML works."),
       h("li", {}, "Load the file here.")),
-    h("p", { class: "muted small" }, "Daily or monthly totals won't work, because plans differ by hour of day. Less than a year is fine; results cover just the days in the file, plus an estimate scaled to a year."));
+    h("p", { class: "muted small" }, "Daily or monthly totals won't work, because plans differ by hour of day. Less than a year works: from 4 weeks up, totals are scaled to a year as an estimate. A full year is the most reliable, because use changes with the seasons."));
 }
 
 async function load(file) {
@@ -93,30 +95,40 @@ function use(d) {
 function renderResults() {
   clear(view);
   const cov = coverage(data.rows);
-  const scale = data.days < 360 ? 365 / data.days : 1;
+  // Under 4 weeks there's too little to scale to a year (one weekend or one
+  // heat wave would dominate), so show the totals for just those days.
+  const short = data.days < MIN_ANNUAL_DAYS;
+  cash = short ? money2 : money; // short periods are only a few dollars: show cents
+  const scale = !short && data.days < 360 ? 365 / data.days : 1;
   const w = winner(base);
   const [best, second, third] = w.ranked;
+  const caveat = short
+    ? `This file covers only ${num.format(data.days)} day${data.days === 1 ? "" : "s"}, too few to judge a whole year, so the totals below are for those days only. Load at least ${MIN_ANNUAL_DAYS} days, ideally a full year, for a reliable answer.`
+    : scale > 1
+      ? `Yearly totals are estimated from ${num.format(data.days)} days. Use changes with the seasons (summer air conditioning, winter heating), so a full year of data gives a more reliable answer.`
+      : null;
 
-  view.append(
+  view.append(...[
     h("div", { class: "row spread" },
       h("p", { class: "muted small" },
         `${data.format}: ${fmtDate(data.first)} to ${fmtDate(data.last)}, ${num.format(data.days)} days, ${num.format(base.kwh)} kWh.`,
         data.trimmed ? " Only the latest 365 days are used." : "",
         cov.ratio < 0.97 ? ` ${num.format(cov.expected - cov.hours)} hourly readings are missing, so totals are a little low.` : ""),
       h("button", { class: "btn ghost small", type: "button", onclick: () => { data = base = null; renderStart(); } }, "Load another file")),
+    caveat ? h("p", { class: `caveat${short ? " strong" : ""}`, role: short ? "alert" : null }, caveat) : null,
     h("section", { class: "verdict", "aria-live": "polite" },
-      h("h1", {}, `${PLAN_NAMES[best[0]]} is cheapest for you`),
+      h("h1", {}, short ? `${PLAN_NAMES[best[0]]} was cheapest for these ${num.format(data.days)} days` : `${PLAN_NAMES[best[0]]} is cheapest for you`),
       h("p", {},
-        `It would have cost ${money.format(best[1] * scale)}${scale > 1 ? " a year (estimated)" : ""} for electricity, `,
-        `${money.format((second[1] - best[1]) * scale)} less than ${PLAN_NAMES[second[0]]} and `,
-        `${money.format((third[1] - best[1]) * scale)} less than ${PLAN_NAMES[third[0]]}.`)),
+        `It would have cost ${cash.format(best[1] * scale)}${scale > 1 ? " a year (estimated)" : short ? " over those days" : ""} for electricity, `,
+        `${cash.format((second[1] - best[1]) * scale)} less than ${PLAN_NAMES[second[0]]} and `,
+        `${cash.format((third[1] - best[1]) * scale)} less than ${PLAN_NAMES[third[0]]}.`)),
     h("div", { class: "plans" }, PLANS.map((p) => planCard(p, base, scale, p === best[0]))),
     whatIf(scale),
     monthsTable(),
     h("p", { class: "muted small note" },
       `These are the electricity charges only. Delivery and regulatory charges are the same on every plan. On your bill, HST (${RATES.hstPercent}%) is added and the Ontario Electricity Rebate (${RATES.oerPercent}%) taken off, so multiply any difference by about ${(1 + RATES.hstPercent / 100 - RATES.oerPercent / 100).toFixed(2)}. `,
       "Prices are today's, applied to all of last year's hours. Retailer contracts aren't covered."),
-  );
+  ].filter(Boolean));
 }
 
 function planCard(plan, p, scale, isBest) {
@@ -132,14 +144,14 @@ function planCard(plan, p, scale, isBest) {
   }
   return h("article", { class: `card plan${isBest ? " best" : ""}` },
     h("div", { class: "card-head" }, h("h2", {}, PLAN_NAMES[plan]), isBest ? h("span", { class: "chip good" }, "Cheapest") : null),
-    h("p", { class: "big" }, money.format(total * scale), scale > 1 ? h("span", { class: "muted small" }, " /yr est.") : null),
+    h("p", { class: "big" }, cash.format(total * scale), scale > 1 ? h("span", { class: "muted small" }, " /yr est.") : null),
     h("p", { class: "muted small" }, cents(total, p.kwh)),
     h("table", { class: "periods" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "Period"), h("th", { scope: "col", class: "num" }, "kWh"), h("th", { scope: "col", class: "num" }, "Cost"))),
       h("tbody", {}, lines.map(([label, v, price, hours]) => h("tr", {},
         h("th", { scope: "row", title: hours }, label, h("span", { class: "muted small" }, ` ${price}¢`)),
         h("td", { class: "num" }, `${num.format(v.kwh * scale)}`),
-        h("td", { class: "num" }, money.format(v.cost * scale)))))));
+        h("td", { class: "num" }, cash.format(v.cost * scale)))))));
 }
 
 // ---------- what-if ----------
@@ -200,9 +212,9 @@ function renderShift(out, scale) {
         const d = (p[pl].total - base[pl].total) * scale;
         return h("tr", { class: pl === w ? "best" : "" },
           h("th", { scope: "row" }, h("abbr", { title: PLAN_NAMES[pl] }, PLAN_SHORT[pl]), pl === w ? h("span", { class: "chip good" }, "Cheapest") : null),
-          h("td", { class: "num" }, money.format(base[pl].total * scale)),
-          h("td", { class: "num" }, money.format(p[pl].total * scale)),
-          h("td", { class: `num ${d < -0.5 ? "good-t" : ""}` }, Math.abs(d) < 0.5 ? "no change" : d < 0 ? `saves ${money.format(-d)}` : `+${money.format(d)}`));
+          h("td", { class: "num" }, cash.format(base[pl].total * scale)),
+          h("td", { class: "num" }, cash.format(p[pl].total * scale)),
+          h("td", { class: `num ${d < -0.5 ? "good-t" : ""}` }, Math.abs(d) < 0.5 ? "no change" : d < 0 ? `saves ${cash.format(-d)}` : `+${cash.format(d)}`));
       })))),
     avg < shift * 0.95 ? h("p", { class: "muted small" }, `On average only ${num1.format(avg)} kWh a day could move, since some days don't use that much outside the overnight hours.`) : null,
   ].filter(Boolean));

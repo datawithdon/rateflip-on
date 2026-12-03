@@ -52,7 +52,7 @@ When the OEB publishes new prices (each November 1), update `js/rates.js`.
 - Green Button **XML** (ESPI), hourly or 15-minute readings, Wh or kWh with any power-of-ten multiplier. Times are converted to Ontario time.
 - Utility **CSV** exports with a header row: a date (or start date-time) column, an optional time / hour / hour-ending column, and a kWh (or Wh) column. Day-first dates, 12-hour clocks, hour-ending 1–24 and decimal commas are detected.
 - Daily or monthly totals are rejected, because they can't be priced by time of day.
-- Only the latest 365 days are used.
+- Only the latest 365 days are used. Files with 4 weeks or more are scaled to a yearly estimate; shorter files show totals for just those days, with a warning.
 
 ## Run locally
 
