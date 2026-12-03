@@ -12,7 +12,9 @@ RateFlip ON is a static site with no backend, accounts, cookies, analytics or st
 
 - No `innerHTML`, `eval`, inline scripts or inline styles. All text is rendered with `textContent`.
 - Trusted Types are required (`require-trusted-types-for 'script'`); the only policy allows `sw.js`.
-- File content is untrusted: dates, times and numbers go through strict parsers, negative, non-numeric and implausible (≥ 1,000 kWh per hour) values are dropped, and files over 60 MB are refused. The XML is read with bounded regular expressions, not an XML parser, so there's no entity expansion.
+- File content is untrusted: dates, times and numbers go through strict parsers (impossible dates such as Feb 31 and timestamps outside 2000–2099 are dropped), negative, non-numeric and implausible (≥ 1,000 kWh per hour) values are dropped, and files over 60 MB are refused.
+- **No regex denial-of-service.** Every regular expression runs on input capped first: CSV lines at 4,096 characters, fields at 64, XML elements at 4,096. XML elements are found in one forward pass, so an unclosed tag can't cause rescanning. A 60 MB worst-case file parses in about 2 seconds or less (`tests/security.test.js`).
+- The XML is read without an XML parser, so there's no entity expansion or external-entity loading.
 - The app refuses to run inside a frame.
 
 ## Known limits

@@ -1,7 +1,7 @@
 // Offline shell: same-origin files are served from cache and refreshed in the
 // background. The app makes no other requests.
 
-const CACHE = "rateflip-v1";
+const CACHE = "rateflip-v2";
 const SHELL = [
   "./", "index.html", "manifest.webmanifest", "css/styles.css", "icons/icon.svg",
   "js/app.js", "js/tt.js", "js/dom.js", "js/rates.js", "js/periods.js", "js/parse.js", "js/calc.js", "js/sample.js",

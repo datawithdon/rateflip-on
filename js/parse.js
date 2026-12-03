@@ -9,46 +9,83 @@ const localFmt = new Intl.DateTimeFormat("en-CA", {
   timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23",
 });
 
-// UTC epoch seconds → Ontario local { date: "YYYY-MM-DD", hour }.
+// Readings must fall in this window (2000-01-01 to 2100-01-01 UTC).
+const MIN_EPOCH = 946684800, MAX_EPOCH = 4102444800;
+
+// Every regex below runs only on strings capped at these lengths, so a crafted
+// file can't make one backtrack for minutes (ReDoS).
+const MAX_LINE = 4096; // CSV line
+const MAX_FIELD = 64; // date, time or number field
+const MAX_BLOCK = 4096; // one XML IntervalReading / ReadingType element
+
+// UTC epoch seconds → Ontario local { date: "YYYY-MM-DD", hour }, or null if out of range.
 export function toLocal(epochSeconds) {
+  if (!Number.isInteger(epochSeconds) || epochSeconds < MIN_EPOCH || epochSeconds >= MAX_EPOCH) return null;
   const parts = Object.fromEntries(localFmt.formatToParts(new Date(epochSeconds * 1000)).map((p) => [p.type, p.value]));
   return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
 }
 
 export function parseUsage(text) {
   if (typeof text !== "string" || !text.trim()) throw new Error("The file is empty.");
-  const head = text.slice(0, 2000).replace(/^﻿/, "").trimStart();
+  const head = text.slice(0, 2000).replace(/^\uFEFF/, "").trimStart();
   return head.startsWith("<") ? parseXml(text) : parseCsv(text);
 }
 
 // ---------- ESPI / Green Button XML ----------
 
+// Yields the inner text of each <name>…</name> element (any namespace prefix).
+// One forward pass: open and close tags are found with sticky-free global regexes
+// whose lastIndex only moves forward, so the work is linear in the file size.
+// Elements longer than MAX_BLOCK are skipped.
+export function* elements(text, name) {
+  const open = new RegExp(`<(?:[\\w-]{1,32}:)?${name}\\b[^>]{0,512}>`, "g");
+  const close = new RegExp(`</(?:[\\w-]{1,32}:)?${name}>`, "g");
+  for (;;) {
+    const o = open.exec(text);
+    if (!o) return;
+    close.lastIndex = open.lastIndex;
+    const c = close.exec(text);
+    if (!c) return; // no closing tag anywhere after this point: nothing more to read
+    if (c.index - open.lastIndex <= MAX_BLOCK) yield text.slice(open.lastIndex, c.index);
+    open.lastIndex = close.lastIndex;
+  }
+}
+
+// Text of the first <name>…</name> in a (short) block, trimmed. Bounded quantifiers only.
 function tagValue(block, name) {
-  const m = new RegExp(`<(?:[\\w-]+:)?${name}\\b[^>]*>\\s*([^<]*?)\\s*</(?:[\\w-]+:)?${name}>`).exec(block);
-  return m ? m[1] : null;
+  const m = new RegExp(`<(?:[\\w-]{1,32}:)?${name}\\b[^>]{0,256}>([^<]{0,${MAX_FIELD}})</`).exec(block);
+  return m ? m[1].trim() : null;
 }
 
 export function parseXml(text) {
   // ReadingType: unit (72 = Wh, 169 = kWh in some exports) and power-of-ten multiplier.
-  const types = [...text.matchAll(/<(?:[\w-]+:)?ReadingType\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?ReadingType>/g)].map((m) => ({
-    uom: Number(tagValue(m[1], "uom") ?? 72),
-    mult: Number(tagValue(m[1], "powerOfTenMultiplier") ?? 0),
-    flow: Number(tagValue(m[1], "flowDirection") ?? 1),
-  }));
+  const types = [];
+  for (const block of elements(text, "ReadingType")) {
+    types.push({
+      uom: Number(tagValue(block, "uom") ?? 72),
+      mult: Number(tagValue(block, "powerOfTenMultiplier") ?? 0),
+      flow: Number(tagValue(block, "flowDirection") ?? 1),
+    });
+    if (types.length >= 50) break;
+  }
   const usable = types.filter((t) => t.flow === 1 || !Number.isFinite(t.flow));
   const rt = usable[0] || types[0] || { uom: 72, mult: 0 };
   if (types.length && rt.uom !== 72 && rt.uom !== 169) throw new Error("This Green Button file doesn't hold electricity use in Wh or kWh.");
-  const toKwh = (rt.uom === 169 ? 1 : 1 / 1000) * 10 ** (Number.isFinite(rt.mult) ? Math.max(-9, Math.min(9, rt.mult)) : 0);
+  const toKwh = (rt.uom === 169 ? 1 : 1 / 1000) * 10 ** (Number.isFinite(rt.mult) ? Math.max(-9, Math.min(9, Math.trunc(rt.mult))) : 0);
 
   const acc = new Map();
   let readings = 0;
-  for (const m of text.matchAll(/<(?:[\w-]+:)?IntervalReading\b[^>]*>([\s\S]*?)<\/(?:[\w-]+:)?IntervalReading>/g)) {
-    const start = Number(tagValue(m[1], "start"));
-    const duration = Number(tagValue(m[1], "duration") ?? 3600);
-    const value = Number(tagValue(m[1], "value"));
-    if (!Number.isInteger(start) || !Number.isFinite(value) || value < 0) continue;
+  for (const block of elements(text, "IntervalReading")) {
+    const startText = tagValue(block, "start"), valueText = tagValue(block, "value");
+    if (!startText || !valueText) continue;
+    const start = Number(startText);
+    const duration = Number(tagValue(block, "duration") ?? 3600);
+    const value = Number(valueText);
+    if (!Number.isFinite(value) || value < 0) continue;
     if (!(duration > 0 && duration <= 3600)) continue; // daily/monthly totals can't be priced by hour
-    add(acc, toLocal(start), value * toKwh);
+    const at = toLocal(start);
+    if (!at) continue;
+    add(acc, at, value * toKwh);
     readings++;
   }
   if (!readings) throw new Error("No hourly readings found in this XML file. Is it a Green Button usage export?");
@@ -79,7 +116,7 @@ const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8,
 // Returns { y, m, d, hour|null, minute } or null. `order` resolves a/b/yyyy dates.
 export function parseDateTime(s, order = "mdy") {
   s = String(s).trim();
-  if (!s) return null;
+  if (!s || s.length > MAX_FIELD) return null;
   // Drop a range's end: "2026-01-01 00:00 to 2026-01-01 01:00", "00:00 - 01:00".
   s = s.split(/\s+(?:to|-|–)\s+/i)[0];
   let y, m, d, rest;
@@ -95,13 +132,15 @@ export function parseDateTime(s, order = "mdy") {
     d = r[1]; m = MONTHS[r[2].toLowerCase()]; y = r[3]; rest = r[4];
   } else return null;
   [y, m, d] = [Number(y), Number(m), Number(d)];
-  if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  if (y < 2000 || y > 2099 || m < 1 || m > 12 || d < 1 || d > new Date(Date.UTC(y, m, 0)).getUTCDate()) return null;
   const t = rest ? parseTime(rest) : null;
   return { y, m, d, hour: t ? t.hour : null, minute: t ? t.minute : 0 };
 }
 
 export function parseTime(s) {
-  s = String(s).trim().split(/\s+(?:to|-|–)\s+/i)[0];
+  s = String(s).trim();
+  if (!s || s.length > MAX_FIELD) return null;
+  s = s.split(/\s+(?:to|-|–)\s+/i)[0];
   const r = /^(\d{1,2})(?::(\d{2}))?(?::\d{2}(?:\.\d+)?)?\s*([ap]\.?m\.?)?\s*(?:Z|[+-]\d{2}:?\d{2}|E[SD]T)?$/i.exec(s);
   if (!r) return null;
   let hour = Number(r[1]);
@@ -125,6 +164,7 @@ export function parseCsv(text) {
   const lines = text.replace(/^﻿/, "").split(/\r\n|\n|\r/);
   let hi = -1, cols = null;
   for (let i = 0; i < Math.min(lines.length, 60); i++) {
+    if (lines[i].length > MAX_LINE) continue;
     const cells = splitCsvLine(lines[i]).map((c) => c.toLowerCase());
     const valueIdx = cells.findIndex((c) => /kwh|\bwh\b|usage|consumption|\bvalue\b|reading|quantity/.test(c) && !/cost|\$|price|rate|charge|unit$|uom|^units?$/.test(c));
     const dateIdx = cells.findIndex((c) => /date|time|start|period|interval|day/.test(c));
@@ -147,8 +187,9 @@ export function parseCsv(text) {
   const raw = [];
   let maxA = 0, maxB = 0, sawZero = false, saw24 = false;
   for (let i = hi + 1; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
+    if (!lines[i].trim() || lines[i].length > MAX_LINE) continue;
     const cells = splitCsvLine(lines[i]);
+    if (String(cells[valueIdx] ?? "").length > MAX_FIELD) continue;
     let cell = String(cells[valueIdx] ?? "").replace(/\s*k?wh$/i, "").trim();
     // Hourly values are always under 1,000, so a lone comma is a decimal comma ("1,25").
     cell = /^\d+,\d+$/.test(cell) ? cell.replace(",", ".") : cell.replace(/,/g, "");
