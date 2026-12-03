@@ -1,0 +1,13 @@
+{
+  "name": "RateFlip ON: Ontario electricity plan comparer",
+  "short_name": "RateFlip ON",
+  "description": "Prices your real hourly use on Ontario's Time-of-Use, Ultra-Low Overnight and Tiered plans. Runs on your device.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f8f7",
+  "theme_color": "#0f5c4d",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

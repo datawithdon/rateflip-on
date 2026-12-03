@@ -1,0 +1,12 @@
+{
+  "name": "rateflip-on",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Prices a year of your real hourly electricity use (Green Button export) on Ontario's Time-of-Use, Ultra-Low Overnight and Tiered plans. Static web app; runs entirely in the browser.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "python3 -m http.server 8000 --bind 127.0.0.1"
+  },
+  "license": "MIT"
+}
