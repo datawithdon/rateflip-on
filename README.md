@@ -54,6 +54,14 @@ When the OEB publishes new prices (each November 1), update `js/rates.js`.
 - Daily or monthly totals are rejected, because they can't be priced by time of day.
 - Only the latest 365 days are used. Files with 4 weeks or more are scaled to a yearly estimate; shorter files show totals for just those days, with a warning.
 
+## Deploy with security headers (Cloudflare Pages)
+
+GitHub Pages can't send HTTP headers and shares one origin across all `datawithdon.github.io` apps. For real headers and an origin of its own:
+
+1. In the Cloudflare dashboard: **Workers & Pages → Create → Pages → Connect to Git**, and give the Cloudflare GitHub app access to **this repository only**.
+2. Pick `rateflip-on`, production branch `main`. Framework preset **None**, build command **empty**, build output directory **`/`**.
+3. Deploy. The site is at `https://rateflip-on.pages.dev` and redeploys on every push. `_headers` is applied automatically.
+
 ## Run locally
 
 ```sh

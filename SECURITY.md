@@ -17,9 +17,15 @@ RateFlip ON is a static site with no backend, accounts, cookies, analytics or st
 - The XML is read without an XML parser, so there's no entity expansion or external-entity loading.
 - The app refuses to run inside a frame.
 
+## HTTP headers (Cloudflare Pages)
+
+`_headers` gives hosts that read it (Cloudflare Pages, Netlify) real HTTP security headers: the same CSP as the page plus `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, COOP/CORP and HSTS. The CSP is attached only to the HTML page. On `sw.js` it would become the service worker's own policy and `connect-src 'none'` would stop it caching the app. `tests/headers.test.js` keeps the header CSP in sync with the page's meta CSP. Tested locally with a server that applies the file: the service worker installs, the app works offline, and Chrome refuses to frame it.
+
+Deployed on Cloudflare Pages, the app gets its own origin (`rateflip-on.pages.dev`), which also removes the shared-origin limit below.
+
 ## Known limits
 
-- **Shared origin.** GitHub Pages serves every `datawithdon.github.io/*` project from one origin, so they share the Cache Storage API. RateFlip ON stores no user data, but a compromised app on that origin could tamper with its cached files. For the strongest isolation, self-host it on its own domain.
+- **Shared origin (GitHub Pages copy only).** GitHub Pages serves every `datawithdon.github.io/*` project from one origin, so they share the Cache Storage API. RateFlip ON stores no user data, but a compromised app on that origin could tamper with its cached files. For the strongest isolation, self-host it on its own domain.
 
 ## Reporting
 
